@@ -25,7 +25,7 @@ pub use oc_mod::{
     shell::ShellRaw as Shell,
     squad::{Individual, Magazine as SquadMagazine, Shells as ShellsCount, SquadPreset},
     support::SupportRaw as Support,
-    vehicle::{CrewRole, VehicleRaw as Vehicle},
+    vehicle::{CrewRole, VehicleRaw as Vehicle, VehicleWeaponKind, VehicleWeaponRaw as VehicleWeapon},
     weapons::{GunRaw as Gun, WeaponKind, WeaponRaw as Weapon, WeaponType},
 };
 pub use oc_root::{
@@ -402,6 +402,53 @@ pub fn new_support(name: &str) -> Support {
     }
 }
 
+/// Vehicle cannon as written in vehicles.ron
+pub type Cannon = oc_mod::vehicle::Cannon<Vec<String>, Vec<String>>;
+
+/// Cannon operated by the gunner, as a new vehicle has
+pub fn new_cannon() -> VehicleWeapon {
+    VehicleWeapon {
+        operator: CrewRole::Gunner,
+        kind: VehicleWeaponKind::Cannon(Cannon {
+            reload_duration: Seconds(10.0),
+            aim_duration: Seconds(3.0),
+            inaccuracy: 0.2,
+            compatible_shell: vec![],
+            fire_sounds: vec![],
+        }),
+    }
+}
+
+/// Cannons of vehicle `v` (at most one in a valid mod)
+pub fn cannons(v: &Vehicle) -> impl Iterator<Item = &Cannon> {
+    v.weapons.iter().filter_map(|w| match &w.kind {
+        VehicleWeaponKind::Cannon(cannon) => Some(cannon),
+        VehicleWeaponKind::Gun { .. } => None,
+    })
+}
+
+pub fn cannons_mut(v: &mut Vehicle) -> impl Iterator<Item = &mut Cannon> {
+    v.weapons.iter_mut().filter_map(|w| match &mut w.kind {
+        VehicleWeaponKind::Cannon(cannon) => Some(cannon),
+        VehicleWeaponKind::Gun { .. } => None,
+    })
+}
+
+/// Weapon names of vehicle `v` guns
+pub fn guns(v: &Vehicle) -> impl Iterator<Item = &String> {
+    v.weapons.iter().filter_map(|w| match &w.kind {
+        VehicleWeaponKind::Gun { weapon, .. } => Some(weapon),
+        VehicleWeaponKind::Cannon(_) => None,
+    })
+}
+
+pub fn guns_mut(v: &mut Vehicle) -> impl Iterator<Item = &mut String> {
+    v.weapons.iter_mut().filter_map(|w| match &mut w.kind {
+        VehicleWeaponKind::Gun { weapon, .. } => Some(weapon),
+        VehicleWeaponKind::Cannon(_) => None,
+    })
+}
+
 pub fn new_vehicle(name: &str, row: u8) -> Vehicle {
     Vehicle {
         name: name.to_string(),
@@ -412,12 +459,8 @@ pub fn new_vehicle(name: &str, row: u8) -> Vehicle {
         speed: MetersSeconds(3.0),
         chassis_rotation_speed: DegreesPerSeconds(15.0),
         turret_rotation_speed: DegreesPerSeconds(20.0),
-        reload_duration: Seconds(10.0),
-        aim_duration: Seconds(3.0),
-        inaccuracy: 0.2,
         penetration_resistance: 0.5,
-        compatible_shell: vec![],
-        fire_sounds: vec![],
+        weapons: vec![new_cannon()],
     }
 }
 
@@ -517,7 +560,7 @@ const STRUCT_NAMES: [&str; 18] = [
     "Movement",
     "IndividualMovement",
     "Intercept",
-    "Gun",
+    "VehicleWeapon",
     "Shell",
     "Grenade",
     "Support",
@@ -531,9 +574,10 @@ const STRUCT_NAMES: [&str; 18] = [
     "SpriteSheet",
     "SoundGroupsNames",
 ];
-/// Names used both as struct and enum variant (`Cartridge(Cartridge(...))`): the struct one is
-/// the one directly following a `(`
-const AMBIGUOUS_NAMES: [&str; 2] = ["Cartridge", "Warhead"];
+/// Names used both as struct and enum variant (`Cartridge(Cartridge(...))`,
+/// `MachineGun(Gun(..))` vs vehicle `kind: Gun(..)`): the struct one is the one directly
+/// following a `(`
+const AMBIGUOUS_NAMES: [&str; 4] = ["Cartridge", "Warhead", "Gun", "Cannon"];
 
 /// Remove struct names from RON written with `struct_names(true)`, keeping enum variants and
 /// newtypes units (`Meters(1.5)`), like hand written mod files.

@@ -3,7 +3,7 @@
 use eframe::egui::{self, DragValue, Ui};
 
 use crate::{
-    model::{MagazineExt, ModProject, WEAPON_TYPES, WeaponExt},
+    model::{MagazineExt, ModProject, WEAPON_TYPES, WeaponExt, cannons_mut},
     validate::{Category, ItemRef},
 };
 
@@ -113,9 +113,18 @@ pub fn show(ui: &mut Ui, p: &mut ModProject, category: Category, goto: &mut Opti
                         ui.add(DragValue::new(&mut v.speed.0).speed(0.1));
                         ui.add(DragValue::new(&mut v.chassis_rotation_speed.0).speed(0.5));
                         ui.add(DragValue::new(&mut v.turret_rotation_speed.0).speed(0.5));
-                        ui.add(DragValue::new(&mut v.reload_duration.0).speed(0.1));
-                        ui.add(DragValue::new(&mut v.aim_duration.0).speed(0.1));
-                        ui.add(DragValue::new(&mut v.inaccuracy).speed(0.005).range(0.0..=1.0));
+                        match cannons_mut(v).next() {
+                            Some(cannon) => {
+                                ui.add(DragValue::new(&mut cannon.reload_duration.0).speed(0.1));
+                                ui.add(DragValue::new(&mut cannon.aim_duration.0).speed(0.1));
+                                ui.add(DragValue::new(&mut cannon.inaccuracy).speed(0.005).range(0.0..=1.0));
+                            }
+                            None => {
+                                for _ in 0..3 {
+                                    ui.label("-");
+                                }
+                            }
+                        }
                         ui.add(DragValue::new(&mut v.penetration_resistance).speed(0.005).range(0.0..=1.0));
                         ui.end_row();
                     }

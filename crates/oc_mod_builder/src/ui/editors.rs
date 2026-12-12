@@ -615,18 +615,77 @@ pub fn vehicle(ui: &mut Ui, v: &mut Vehicle, cx: &mut Cx, item: ItemRef) {
         meters_seconds(ui, "Speed", &mut v.speed);
         degrees_seconds(ui, "Chassis rotation speed", &mut v.chassis_rotation_speed);
         degrees_seconds(ui, "Turret rotation speed", &mut v.turret_rotation_speed);
-        seconds(ui, "Reload duration", &mut v.reload_duration);
-        seconds(ui, "Aim duration", &mut v.aim_duration);
-        ratio(ui, "Inaccuracy", &mut v.inaccuracy);
         ratio(ui, "Penetration resistance", &mut v.penetration_resistance);
-        ui.label("Fire sounds");
-        cx.sound_list(ui, "fire_sounds", &mut v.fire_sounds);
-        ui.end_row();
     });
-    ui.strong("Compatible shells");
-    let shells = cx.names.of(Category::Shells).to_vec();
-    ref_list(ui, "compatible_shell", &mut v.compatible_shell, &shells, false, |_, _| {});
+    vehicle_weapons(ui, v, cx);
     cx.relations_section(ui, item);
+}
+
+/// Vehicle weapons list: operator and cannon or gun of each weapon
+fn vehicle_weapons(ui: &mut Ui, v: &mut Vehicle, cx: &mut Cx) {
+    ui.strong("Weapons");
+    let shells = cx.names.of(Category::Shells).to_vec();
+    let weapons = cx.names.of(Category::Weapons).to_vec();
+    let mut remove = None;
+    for (i, w) in v.weapons.iter_mut().enumerate() {
+        ui.push_id(("vehicle_weapon", i), |ui| {
+            ui.group(|ui| {
+                ui.horizontal(|ui| {
+                    ui.label("Operator");
+                    enum_combo(ui, "operator", &mut w.operator, &CREW_ROLES);
+                    if ui.small_button("🗙").clicked() {
+                        remove = Some(i);
+                    }
+                });
+                match &mut w.kind {
+                    VehicleWeaponKind::Cannon(cannon) => {
+                        grid(ui, &format!("vehicle_cannon_{i}"), |ui| {
+                            seconds(ui, "Reload duration", &mut cannon.reload_duration);
+                            seconds(ui, "Aim duration", &mut cannon.aim_duration);
+                            ratio(ui, "Inaccuracy", &mut cannon.inaccuracy);
+                            ui.label("Fire sounds");
+                            cx.sound_list(ui, &format!("fire_sounds_{i}"), &mut cannon.fire_sounds);
+                            ui.end_row();
+                        });
+                        ui.label("Compatible shells");
+                        ref_list(
+                            ui,
+                            &format!("compatible_shell_{i}"),
+                            &mut cannon.compatible_shell,
+                            &shells,
+                            false,
+                            |_, _| {},
+                        );
+                    }
+                    VehicleWeaponKind::Gun { weapon, rounds } => {
+                        ui.horizontal(|ui| {
+                            ui.label("Gun");
+                            ref_combo(ui, ("vehicle_gun", i), weapon, &weapons);
+                            cx.link_name(ui, Category::Weapons, &weapon.clone());
+                            ui.add(egui::DragValue::new(rounds).range(0..=100_000).suffix(" rounds"));
+                        });
+                    }
+                }
+            });
+        });
+    }
+    if let Some(i) = remove {
+        v.weapons.remove(i);
+    }
+    ui.horizontal(|ui| {
+        if ui.button("➕ Cannon").clicked() {
+            v.weapons.push(new_cannon());
+        }
+        if ui.button("➕ Gun").clicked() {
+            v.weapons.push(VehicleWeapon {
+                operator: CrewRole::Gunner,
+                kind: VehicleWeaponKind::Gun {
+                    weapon: weapons.first().cloned().unwrap_or_default(),
+                    rounds: 1000,
+                },
+            });
+        }
+    });
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -664,7 +723,7 @@ pub fn squad(ui: &mut Ui, s: &mut SquadPreset, cx: &mut Cx, item: ItemRef, data:
             .vehicle
             .as_ref()
             .and_then(|v| data.vehicles.iter().find(|x| &x.name == v))
-            .map(|v| v.compatible_shell.clone())
+            .map(|v| cannons(v).flat_map(|c| c.compatible_shell.clone()).collect())
             .unwrap_or_else(|| cx.names.of(Category::Shells).to_vec());
         let mut remove = None;
         for (i, shells) in s.shells.iter_mut().enumerate() {

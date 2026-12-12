@@ -207,7 +207,9 @@ pub fn rename(p: &mut ModProject, category: Category, index: usize, new: &str) -
                 replace(&mut s.shell, &old, new, c);
             }
             for v in &mut p.vehicles {
-                replace_all(&mut v.compatible_shell, &old, new, c);
+                for cannon in cannons_mut(v) {
+                    replace_all(&mut cannon.compatible_shell, &old, new, c);
+                }
             }
             for s in &mut p.squads {
                 for shells in &mut s.shells {
@@ -216,6 +218,11 @@ pub fn rename(p: &mut ModProject, category: Category, index: usize, new: &str) -
             }
         }
         Category::Weapons => {
+            for v in &mut p.vehicles {
+                for weapon in guns_mut(v) {
+                    replace(weapon, &old, new, c);
+                }
+            }
             for s in &mut p.squads {
                 for ind in &mut s.individuals {
                     replace_opt(&mut ind.weapons.main, &old, new, c);
@@ -292,7 +299,9 @@ pub fn rename_sound(p: &mut ModProject, old: &str, new: &str) -> usize {
         replace_all(&mut g.sounds, old, new, c);
     }
     for v in &mut p.vehicles {
-        replace_all(&mut v.fire_sounds, old, new, c);
+        for cannon in cannons_mut(v) {
+            replace_all(&mut cannon.fire_sounds, old, new, c);
+        }
     }
     n
 }
@@ -308,6 +317,36 @@ mod tests {
         let i = p.magazines.iter().position(|m| m.data().name == "Sten32x").unwrap();
         let n = rename(&mut p, Category::Magazines, i, "Sten32x_renamed");
         assert!(n >= 2);
+        let errors: Vec<_> = crate::validate::validate(&p)
+            .into_iter()
+            .filter(|i| i.severity == crate::validate::Severity::Error)
+            .collect();
+        assert!(errors.is_empty(), "{errors:#?}");
+    }
+}
+
+#[cfg(test)]
+mod weapon_tests {
+    use super::*;
+    use oc_mod::vehicle::VehicleWeaponKind;
+
+    #[test]
+    fn rename_weapon_updates_vehicle_guns() {
+        let mut p = ModProject::load(&crate::model::mod_dir("std1")).unwrap();
+        let i = p.weapons.iter().position(|w| w.gun().name == "Mg34").unwrap();
+
+        rename(&mut p, Category::Weapons, i, "MG 34");
+
+        let tiger = p.vehicles.iter().find(|v| v.name == "Tiger I").unwrap();
+        let guns: Vec<_> = tiger
+            .weapons
+            .iter()
+            .filter_map(|w| match &w.kind {
+                VehicleWeaponKind::Gun { weapon, .. } => Some(weapon.as_str()),
+                VehicleWeaponKind::Cannon(_) => None,
+            })
+            .collect();
+        assert_eq!(guns, ["MG 34", "MG 34"]);
         let errors: Vec<_> = crate::validate::validate(&p)
             .into_iter()
             .filter(|i| i.severity == crate::validate::Severity::Error)

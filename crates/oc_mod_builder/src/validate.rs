@@ -2,7 +2,10 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use crate::model::{AmmunitionExt, AmmunitionType, MagazineExt, ModProject, ShotModeExt, WeaponExt, alters};
+use crate::model::{
+    AmmunitionExt, AmmunitionType, MagazineExt, ModProject, ShotModeExt, WeaponExt, alters, cannons,
+    guns,
+};
 
 /// Category of mod item, used for navigation
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -437,17 +440,55 @@ pub fn validate(p: &ModProject) -> Vec<Issue> {
     // Vehicles
     c.duplicates(Category::Vehicles, p.vehicles.iter().map(|v| v.name.as_str()));
     for (i, v) in p.vehicles.iter().enumerate() {
-        for shell in &v.compatible_shell {
-            if !shell_names.contains(shell.as_str()) {
-                c.push(
+        if cannons(v).count() > 1 {
+            c.push(
+                Severity::Error,
+                Category::Vehicles,
+                Some(i),
+                format!("{}: several cannons (at most one)", v.name),
+            );
+        }
+        for cannon in cannons(v) {
+            for shell in &cannon.compatible_shell {
+                if !shell_names.contains(shell.as_str()) {
+                    c.push(
+                        Severity::Error,
+                        Category::Vehicles,
+                        Some(i),
+                        format!("{}: unknown shell '{shell}'", v.name),
+                    );
+                }
+            }
+            c.sounds(Category::Vehicles, Some(i), &v.name, &cannon.fire_sounds);
+        }
+        for weapon in guns(v) {
+            match p.weapons.iter().find(|w| &w.gun().name == weapon) {
+                None => c.push(
                     Severity::Error,
                     Category::Vehicles,
                     Some(i),
-                    format!("{}: unknown shell '{shell}'", v.name),
+                    format!("{}: unknown gun weapon '{weapon}'", v.name),
+                ),
+                // Game fills vehicle guns from a magazine of an ammunition
+                Some(w) if w.gun().magazines.is_empty() || w.gun().amunitions.is_empty() => c.push(
+                    Severity::Error,
+                    Category::Vehicles,
+                    Some(i),
+                    format!("{}: gun weapon '{weapon}' has no magazine or ammunition", v.name),
+                ),
+                Some(_) => {}
+            }
+        }
+        for w in &v.weapons {
+            if !v.crew.contains(&w.operator) {
+                c.push(
+                    Severity::Warning,
+                    Category::Vehicles,
+                    Some(i),
+                    format!("{}: weapon operator {:?} not in crew", v.name, w.operator),
                 );
             }
         }
-        c.sounds(Category::Vehicles, Some(i), &v.name, &v.fire_sounds);
     }
     let vehicle_names: BTreeSet<&str> = p.vehicles.iter().map(|v| v.name.as_str()).collect();
 
@@ -548,7 +589,7 @@ pub fn validate(p: &ModProject) -> Vec<Issue> {
             }
             if let Some(v) = &s.vehicle
                 && let Some(v) = p.vehicles.iter().find(|x| &x.name == v)
-                && !v.compatible_shell.contains(&shells.name)
+                && !cannons(v).any(|c| c.compatible_shell.contains(&shells.name))
             {
                 c.push(
                     Severity::Warning,
@@ -728,7 +769,7 @@ pub fn sound_usages(p: &ModProject) -> BTreeMap<String, Vec<(ItemRef, String)>> 
         }
     }
     for (i, v) in p.vehicles.iter().enumerate() {
-        for snd in &v.fire_sounds {
+        for snd in cannons(v).flat_map(|c| &c.fire_sounds) {
             add(snd, Category::Vehicles, i, v.name.clone());
         }
     }
@@ -799,9 +840,14 @@ impl Relations {
             }
         }
         for (i, v) in p.vehicles.iter().enumerate() {
-            for shell in &v.compatible_shell {
+            for shell in cannons(v).flat_map(|c| &c.compatible_shell) {
                 if let Some(to) = find(Category::Shells, shell) {
                     edges.push((r(Category::Vehicles, i), to, "fires"));
+                }
+            }
+            for weapon in guns(v) {
+                if let Some(to) = find(Category::Weapons, weapon) {
+                    edges.push((r(Category::Vehicles, i), to, "mounts"));
                 }
             }
         }
@@ -934,5 +980,18 @@ mod tests {
         let error = game_check(&p).unwrap_err();
         assert!(error.contains("Unknown shell"), "{error}");
         assert!(validate(&p).iter().any(|i| i.severity == Severity::Error));
+    }
+
+    #[test]
+    fn vehicle_gun_without_magazine_is_error() {
+        let mut p = ModProject::load(&crate::model::mod_dir("std1")).unwrap();
+        let mg34 = p.weapons.iter_mut().find(|w| w.gun().name == "Mg34").unwrap();
+        mg34.gun_mut().magazines.clear();
+
+        // The game refuses such a mod (vehicle gun can't be filled)
+        assert!(game_check(&p).is_err());
+        assert!(validate(&p).iter().any(|i| i.severity == Severity::Error
+            && i.category == Category::Vehicles
+            && i.message.contains("Mg34")));
     }
 }
